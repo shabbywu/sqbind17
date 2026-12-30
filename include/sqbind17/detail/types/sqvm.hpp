@@ -27,6 +27,7 @@ class VM {
         }
         HSQUIRRELVM vm = nullptr;
         bool should_close;
+        bool sqrat = false; // opt-in on individual borrowed closures only
     };
 
   public:

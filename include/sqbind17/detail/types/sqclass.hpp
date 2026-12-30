@@ -108,6 +108,7 @@ class Class : public std::enable_shared_from_this<Class> {
     std::shared_ptr<Holder> holder;
     std::shared_ptr<NativeClassDataBase> type_data;
     bool closed;
+    std::map<SQInteger, SQFUNCTION> constructors;
 
   public:
     Class(::SQClass *pClass, VM vm, bool closed = true,
@@ -182,20 +183,17 @@ class Class : public std::enable_shared_from_this<Class> {
             auto _get = [this](std::string property) -> SQObjectPtr {
                 SQObjectPtr v;
                 if (!_delegate->get(property + ".fget", v)) {
-                    ::sq_getstackobj(holder->GetSQVM(), 1, &v);
-                    ::sq_addref(holder->GetSQVM(), &v);
-
                     if (_delegate->get(property, v)) {
                         return v;
                     }
                     throw sqbind17::key_error(property + " does not found.");
                 }
+                stack_guard guard(holder->GetVM());
                 ::sq_pushobject(holder->GetSQVM(), v);
                 ::sq_push(holder->GetSQVM(), 1);
-                ::sq_call(holder->GetSQVM(), 1, SQTrue, SQTrue);
-                ::sq_getstackobj(holder->GetSQVM(), -1, &v);
-                ::sq_addref(holder->GetSQVM(), &v);
-                return v;
+                if (SQ_FAILED(::sq_call(holder->GetSQVM(), 1, SQTrue, SQFalse)))
+                    throw value_error("cannot read " + property);
+                return holder->GetSQVM()->Top();
             };
             auto _set = [this](std::string property, SQObjectPtr value) {
                 SQObjectPtr setter;
@@ -203,10 +201,12 @@ class Class : public std::enable_shared_from_this<Class> {
                     _delegate->set(std::forward<std::string>(property), std::forward<SQObjectPtr>(value));
                     return;
                 }
+                stack_guard guard(holder->GetVM());
                 ::sq_pushobject(holder->GetSQVM(), setter);
                 ::sq_push(holder->GetSQVM(), 1);
                 ::sq_pushobject(holder->GetSQVM(), value);
-                ::sq_call(holder->GetSQVM(), 2, SQFalse, SQTrue);
+                if (SQ_FAILED(::sq_call(holder->GetSQVM(), 2, SQFalse, SQFalse)))
+                    throw value_error("cannot write " + property);
             };
             bindFunc("_get", _get);
             bindFunc("_set", _set);
@@ -279,7 +279,7 @@ namespace sqbind17 {
 namespace detail {
 
 class ClassRegistry;
-static std::map<void *, std::shared_ptr<ClassRegistry>> instances;
+inline std::map<void *, std::shared_ptr<ClassRegistry>> instances;
 
 class ClassRegistry {
     // public:
@@ -293,6 +293,9 @@ class ClassRegistry {
     }
 
   public:
+    // Explicitly drop per-VM holders before the host closes the Squirrel VM.
+    static void release(HSQUIRRELVM vm) { instances.erase(vm); }
+
     static std::shared_ptr<ClassRegistry> getInstance(VM vm) {
         auto k = (void *)(vm.vm());
         auto i = instances.find(k);
@@ -422,13 +425,6 @@ template <class C, class Base = void> class ClassDef {
     }
 
   private:
-    using ConstructorCaller = SQInteger (*)(HSQUIRRELVM);
-
-    static std::map<HSQUIRRELVM, std::map<SQInteger, ConstructorCaller>> &constructors() {
-        static std::map<HSQUIRRELVM, std::map<SQInteger, ConstructorCaller>> values;
-        return values;
-    }
-
     template <typename... Args> static SQInteger ctorImpl(HSQUIRRELVM sqvm) {
         VM vm(sqvm, false);
         auto clazz = ClassRegistry::getInstance(vm)->find_class_object<C>();
@@ -448,13 +444,13 @@ template <class C, class Base = void> class ClassDef {
     }
 
     static SQInteger ctorDispatch(HSQUIRRELVM sqvm) {
-        auto vm_it = constructors().find(sqvm);
-        if (vm_it == constructors().end()) {
+        auto clazz = ClassRegistry::getInstance(VM(sqvm, false))->find_class_object<C>();
+        if (!clazz) {
             return sq_throwerror(sqvm, "no native constructors are registered");
         }
         SQInteger nargs = sq_gettop(sqvm) - 1;
-        auto ctor_it = vm_it->second.find(nargs);
-        if (ctor_it == vm_it->second.end()) {
+        auto ctor_it = clazz->constructors.find(nargs);
+        if (ctor_it == clazz->constructors.end()) {
             return sq_throwerror(sqvm, "wrong number of constructor parameters");
         }
         return ctor_it->second(sqvm);
@@ -462,7 +458,7 @@ template <class C, class Base = void> class ClassDef {
 
   public:
     template <typename... Args> ClassDef<C, Base> &ctor() {
-        constructors()[holder->holder->GetSQVM()][sizeof...(Args)] = &ClassDef<C, Base>::template ctorImpl<Args...>;
+        holder->constructors[sizeof...(Args)] = &ClassDef<C, Base>::template ctorImpl<Args...>;
         holder->bindRawFunc("constructor", &ClassDef<C, Base>::ctorDispatch);
         return *this;
     }
