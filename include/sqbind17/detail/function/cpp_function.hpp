@@ -153,8 +153,8 @@ template <int paramsbase> class cpp_function : public generic_function {
         return std::function([f, this](detail::VM vm) -> SQInteger {
             // 索引从 1 开始, 且位置 1 是 this(env)
             // 参数从索引 2 开始
-            auto args = detail::load_args<paramsbase, std::tuple<Args...>>::load(vm);
             try {
+                auto args = detail::load_args<paramsbase, std::tuple<Args...>>::load(vm);
                 if (holder->functor) {
                     auto func = (std::function<Return(Args...)> *)holder->data[0];
                     std::apply(*func, args);
@@ -176,8 +176,8 @@ template <int paramsbase> class cpp_function : public generic_function {
         return std::function([f, this](detail::VM vm) -> SQInteger {
             // 索引从 1 开始, 且位置 1 是 this(env)
             // 参数从索引 2 开始
-            auto args = detail::load_args<paramsbase, std::tuple<Args...>>::load(vm);
             try {
+                auto args = detail::load_args<paramsbase, std::tuple<Args...>>::load(vm);
                 if (holder->functor) {
                     auto func = (std::function<Return(Args...)> *)holder->data[0];
                     Return v = std::apply(*func, args);
@@ -209,10 +209,27 @@ template <int paramsbase> class cpp_function : public generic_function {
 
   public:
     static SQInteger caller(HSQUIRRELVM vm) {
-        using Holder = detail::StackObjectHolder<cpp_function>;
-        Holder *ud_holder;
-        sq_getuserdata(vm, -1, (void **)&ud_holder, NULL);
-        return ud_holder->GetInstance().holder->caller(ud_holder->vm);
+        using Holder = detail::StackObjectHolder<generic_function>;
+        SQUserPointer user = nullptr;
+        if (SQ_FAILED(sq_getuserdata(vm, -1, &user, nullptr)) || !user)
+            return sq_throwerror(vm, "missing function binding");
+        auto *slot = static_cast<Holder *>(user);
+        auto &function = static_cast<cpp_function &>(slot->GetInstance());
+        if (slot->vm.holder->sqrat) {
+            if (*slot->vm != vm)
+                return sq_throwerror(vm, "unexpected callback VM");
+            if (sq_gettop(vm) != function.get_nargs() + 2)
+                return sq_throwerror(vm, "wrong number of parameters");
+            if constexpr (paramsbase == 1) {
+                if (sq_gettype(vm, 1) != OT_INSTANCE)
+                    return sq_throwerror(vm, "missing method receiver");
+            }
+        }
+        try {
+            return function.holder->caller(slot->vm);
+        } catch (...) {
+            return sq_throwerror(vm, "native callback failed");
+        }
     }
 };
 
@@ -270,10 +287,17 @@ class overloaded_function : public generic_function {
 
   public:
     static SQInteger caller(HSQUIRRELVM vm) {
-        using Holder = detail::StackObjectHolder<overloaded_function>;
-        Holder *ud_holder;
-        sq_getuserdata(vm, -1, (void **)&ud_holder, NULL);
-        return ud_holder->GetInstance().call(ud_holder->vm);
+        using Holder = detail::StackObjectHolder<generic_function>;
+        SQUserPointer user = nullptr;
+        if (SQ_FAILED(sq_getuserdata(vm, -1, &user, nullptr)) || !user)
+            return sq_throwerror(vm, "missing overload binding");
+        auto *slot = static_cast<Holder *>(user);
+        try {
+            return static_cast<overloaded_function &>(slot->GetInstance()).call(slot->vm);
+        }
+        catch (...) {
+            return sq_throwerror(vm, "native overload failed");
+        }
     }
 };
 

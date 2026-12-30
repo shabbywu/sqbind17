@@ -13,7 +13,7 @@ static SQInteger write_stringbuf(SQUserPointer output, SQUserPointer source, SQI
     return ((std::stringbuf *)output)->sputn((const char *)source, size);
 }
 
-std::string compile(std::string sourcecode, std::string sourcename) {
+inline std::string compile(std::string sourcecode, std::string sourcename) {
     HSQUIRRELVM v;
     v = sq_open(1024);
     sq_pushroottable(v);
