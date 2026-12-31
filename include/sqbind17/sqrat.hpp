@@ -114,4 +114,41 @@ class SqratBinding {
         return Overload(name, bind(object, fn));
     }
 };
+
+// Opt in per property. The original class VM and its other methods keep their own conversion rules.
+template <class C, class Base = void> class SqratProperties {
+    detail::ClassDef<C, Base> &type;
+    detail::VM vm;
+
+  public:
+    explicit SqratProperties(detail::ClassDef<C, Base> &cls) : type(cls), vm(cls.holder->holder->GetSQVM(), false) {
+        vm.holder->sqrat = true;
+    }
+
+    template <class Getter, class Setter> SqratProperties &defProperty(std::string name, Getter getter, Setter setter) {
+        if constexpr (std::is_pointer_v<Getter> || std::is_member_pointer_v<Getter>) {
+            if (!getter)
+                throw value_error("missing property getter");
+        }
+        if constexpr (std::is_pointer_v<Setter> || std::is_member_pointer_v<Setter>) {
+            if (!setter)
+                throw value_error("missing property setter");
+        }
+        type.holder->defProperty(std::move(name), std::move(getter), std::move(setter), vm);
+        return *this;
+    }
+
+    template <class Getter> SqratProperties &defReadonlyProperty(std::string name, Getter getter) {
+        auto reject = [name](SQObjectPtr, SQObjectPtr) { throw value_error(name + " is read-only"); };
+        return defProperty(std::move(name), std::move(getter), std::move(reject));
+    }
+
+    template <class P> SqratProperties &var(std::string name, P C::*field) {
+        if (!field)
+            throw value_error("missing member field");
+        return defProperty(
+            std::move(name), [field](C *self) { return self->*field; },
+            [field](C *self, P value) { self->*field = std::move(value); });
+    }
+};
 } // namespace sqbind17

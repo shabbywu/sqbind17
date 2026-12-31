@@ -27,5 +27,22 @@ sqbind17 is intended to be a comprehensive binding of Squirrel 3 for C++17.
 You can also use the `sqbind17::sqbind17` or `sqbind17::sqbind17_header` interface target in CMake.  This target populates the appropriate usage requirements for `INTERFACE_INCLUDE_DIRECTORIES` to point to the appropriate include directories.
 
 
+### Sqrat-compatible properties (Squirrel 3.0.5)
+
+Include `<sqbind17/sqrat.hpp>` and register the desired fields on an existing class before publishing it.
+
+```cpp
+sqbind17::SqratProperties(counter)
+    .var("enabled", &Counter::flag)
+    .defProperty("number", &Counter::get, &Counter::set)
+    .defReadonlyProperty("snapshot", [](Counter *self) { return self->get(); });
+```
+
+Setters take their type from the field or setter signature. Boolean arguments use Squirrel truth conversion.
+For integral arguments up to 32 bits, floating-point values truncate to a signed 32-bit integer before
+narrowing. Out-of-range and non-finite values use `INT32_MIN`. Accessors support member pointers and
+callables with an explicit instance as the first parameter. Other properties on the same class retain
+their original conversion rules. `SqratBinding` methods still check their receiver and argument count.
+
 ## Example
 see the **\*.cpp** file in `tests_cpp` folder.
