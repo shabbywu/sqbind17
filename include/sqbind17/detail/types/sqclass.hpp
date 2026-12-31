@@ -238,14 +238,19 @@ class Class : public std::enable_shared_from_this<Class> {
     }
 
     template <typename Getter, typename Setter> void defProperty(std::string property, Getter getter, Setter setter) {
+        defProperty(std::move(property), std::move(getter), std::move(setter), holder->GetVM());
+    }
+
+    template <typename Getter, typename Setter>
+    void defProperty(std::string property, Getter getter, Setter setter, VM vm) {
+        if (*vm != holder->GetSQVM())
+            throw value_error("property registration requires the class VM");
+        using Get = detail::NativeClosure<detail::function_signature_t<Getter>>;
+        using Set = detail::NativeClosure<detail::function_signature_t<Setter>>;
         auto fget = detail::to_cpp_function<1>(getter);
         auto fset = detail::to_cpp_function<1>(setter);
-        getDelegate()->set(std::move(property + ".fget"),
-                           std::move(detail::NativeClosure<detail::function_signature_t<Getter>>::Create(
-                               fget, holder->GetVM())));
-        getDelegate()->set(std::move(property + ".fset"),
-                           std::move(detail::NativeClosure<detail::function_signature_t<Setter>>::Create(
-                               fset, holder->GetVM())));
+        getDelegate()->set(property + ".fget", Get::Create(fget, vm));
+        getDelegate()->set(property + ".fset", Set::Create(fset, vm));
     }
 
     template <typename P> void defStaticVar(std::string property, P *ptr) {

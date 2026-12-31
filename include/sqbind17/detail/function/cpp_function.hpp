@@ -48,6 +48,7 @@ template <int paramsbase> class cpp_function : public generic_function {
   protected:
     std::shared_ptr<Holder> holder;
     int nargs;
+    SQInteger expected_top = 0;
 
   public:
     virtual std::function<Caller> get_caller_impl() {
@@ -134,6 +135,9 @@ template <int paramsbase> class cpp_function : public generic_function {
         };
         holder = std::make_shared<Holder>();
         holder->functor = functor;
+        // The typed arguments start at paramsbase and are followed by the native free variable.
+        // For property lambdas Args includes self, just like the expanded signature of a member pointer.
+        expected_top = paramsbase + sizeof...(Args);
 
         /* Store the capture object directly in the function record if there is enough space */
         if (sizeof(capture) <= sizeof(holder->data)) {
@@ -218,7 +222,7 @@ template <int paramsbase> class cpp_function : public generic_function {
         if (slot->vm.holder->sqrat) {
             if (*slot->vm != vm)
                 return sq_throwerror(vm, "unexpected callback VM");
-            if (sq_gettop(vm) != function.get_nargs() + 2)
+            if (sq_gettop(vm) != function.expected_top)
                 return sq_throwerror(vm, "wrong number of parameters");
             if constexpr (paramsbase == 1) {
                 if (sq_gettype(vm, 1) != OT_INSTANCE)
