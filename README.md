@@ -44,5 +44,10 @@ narrowing. Out-of-range and non-finite values use `INT32_MIN`. Accessors support
 callables with an explicit instance as the first parameter. Other properties on the same class retain
 their original conversion rules. `SqratBinding` methods still check their receiver and argument count.
 
+On classes using either binding view, an unknown property reports a null error to the VM. This lets
+unqualified names in callbacks reach existing root slots. Explicit writes to unknown instance fields
+fail and cannot add shared class state. Accessor errors still reach the caller. Classes registered
+solely through `ClassDef` retain their default lookup behavior.
+
 ## Example
 see the **\*.cpp** file in `tests_cpp` folder.

@@ -29,6 +29,13 @@ struct Counter {
 
 int Counter::shared = 3;
 
+struct Gauge {
+    int id = 0;
+};
+struct Plain {
+    int id = 0;
+};
+
 struct Animal {
     virtual ~Animal() = default;
     virtual std::string speak() {
@@ -133,9 +140,36 @@ int main() {
     )");
 
 #if SQUIRREL_VERSION_NUMBER == 305
+        detail::ClassDef<Gauge> gauge(vm.GetVM(), "Gauge");
+        gauge.ctor<>();
+        SqratBinding(gauge).Func("getNumber", [] { return 7; });
+        gauge.var("id", &Gauge::id);
+        vm.getroottable()->bind("Gauge", gauge);
+        detail::ClassDef<Plain> plain(vm.GetVM(), "Plain");
+        plain.ctor<>().var("id", &Plain::id);
+        vm.getroottable()->bind("Plain", plain);
         const auto top = sq_gettop(vm.GetSQVM());
         auto result = vm.ExecuteString<int>(R"(
             local a = Counter(1), b = Counter(2);
+            ::marker <- 41;
+            ::step <- function(v) { return v+1; };
+            local check = function() { marker = step(marker); };
+            check.call(a);
+            if (::marker != 42) throw "unqualified reference did not reach the root table";
+            local next = Gauge();
+            check.call(next);
+            next.id = 7;
+            if (::marker != 43 || next.id != 7) throw "property after method binding";
+            local missing = 0;
+            try { a.ghost = 5; } catch(e) { ++missing; }
+            try { local leaked = b.ghost; } catch(e) { ++missing; }
+            try { local explicit = next.marker; } catch(e) { ++missing; }
+            try { a[101] = 3; } catch(e) { ++missing; }
+            try { next["id.fget"] = 1; } catch(e) { ++missing; }
+            if (missing != 5 || next.id != 7) throw "missing slot modified class state";
+            local ordinary = Plain();
+            ordinary.dynamic = 8;
+            if (ordinary.dynamic != 8) throw "ordinary class changed";
             a.enabled = [];
             if (!a.enabled || b.enabled) throw "wrong receiver or truth conversion";
             a.enabled = null;

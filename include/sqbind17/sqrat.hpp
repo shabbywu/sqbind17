@@ -8,6 +8,51 @@
 
 namespace sqbind17 {
 
+namespace detail {
+// The class keeps its accessor table as a free variable. sq305 uses a null error to resume the
+// normal lookup chain, including root slots for unqualified references inside a callback.
+template <bool write> SQInteger sqratProperty(HSQUIRRELVM vm) {
+    const SQChar *key = nullptr;
+    if (sq_gettype(vm, 2) == OT_STRING && SQ_SUCCEEDED(sq_getstring(vm, 2, &key))) {
+        try {
+            std::string slot(key, static_cast<size_t>(sq_getsize(vm, 2)));
+            slot += write ? ".fset" : ".fget";
+            sq_pushstring(vm, slot.c_str(), static_cast<SQInteger>(slot.size()));
+        }
+        catch (const std::exception &e) {
+            return sq_throwerror(vm, e.what());
+        }
+        if (SQ_SUCCEEDED(sq_rawget(vm, -2))) {
+            sq_push(vm, 1);
+            if constexpr (write)
+                sq_push(vm, 3);
+            if (SQ_FAILED(sq_call(vm, write ? 2 : 1, !write, SQFalse))) {
+                sq_getlasterror(vm);
+                return sq_throwobject(vm);
+            }
+            return write ? 0 : 1;
+        }
+    }
+    sq_pushnull(vm);
+    return sq_throwobject(vm);
+}
+
+inline void bindSqratAccessors(Class &type, Table &accessors) {
+    auto vm = type.holder->GetSQVM();
+    stack_guard top(type.holder->GetVM());
+    sq_pushobject(vm, type.holder->GetSQObjectPtr());
+    auto bind = [&](const char *name, SQFUNCTION fn) {
+        sq_pushstring(vm, name, -1);
+        sq_pushobject(vm, accessors.holder->GetSQObjectPtr());
+        sq_newclosure(vm, fn, 1);
+        if (SQ_FAILED(sq_newslot(vm, -3, SQFalse)))
+            throw value_error("property accessor registration failed");
+    };
+    bind("_get", &sqratProperty<false>);
+    bind("_set", &sqratProperty<true>);
+}
+} // namespace detail
+
 // A registration view only. The host retains the VM, table/class and bound native instances.
 class SqratBinding {
     detail::VM vm;
@@ -99,6 +144,7 @@ class SqratBinding {
     explicit SqratBinding(detail::ClassDef<C, B> &t)
         : vm(t.holder->holder->GetSQVM(), false), receiver(t.holder->holder->GetSQObjectPtr()) {
         vm.holder->sqrat = true;
+        t.holder->bindPropertyAccessors(detail::bindSqratAccessors);
     }
 
     template <class F> SqratBinding &Func(const char *name, F fn) {
@@ -123,6 +169,7 @@ template <class C, class Base = void> class SqratProperties {
   public:
     explicit SqratProperties(detail::ClassDef<C, Base> &cls) : type(cls), vm(cls.holder->holder->GetSQVM(), false) {
         vm.holder->sqrat = true;
+        cls.holder->bindPropertyAccessors(detail::bindSqratAccessors);
     }
 
     template <class Getter, class Setter> SqratProperties &defProperty(std::string name, Getter getter, Setter setter) {
