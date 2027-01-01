@@ -176,10 +176,16 @@ class Class : public std::enable_shared_from_this<Class> {
     }
 
   private:
+    using PropertyBinder = void (*)(Class &, Table &);
+    PropertyBinder propertyBinder = nullptr;
     std::shared_ptr<detail::Table> _delegate;
     std::shared_ptr<detail::Table> getDelegate() {
         if (_delegate == nullptr) {
             _delegate = std::make_shared<Table>(holder->GetVM());
+            if (propertyBinder) {
+                propertyBinder(*this, *_delegate);
+                return _delegate;
+            }
             auto _get = [this](std::string property) -> SQObjectPtr {
                 SQObjectPtr v;
                 if (!_delegate->get(property + ".fget", v)) {
@@ -215,6 +221,15 @@ class Class : public std::enable_shared_from_this<Class> {
     }
 
   public:
+    // Property registration can precede the binding view. Reuse the existing accessor table in either order.
+    void bindPropertyAccessors(void (&binder)(Class &, Table &)) {
+        if (binder == propertyBinder)
+            return;
+        if (_delegate)
+            binder(*this, *_delegate);
+        propertyBinder = binder;
+    }
+
     template <typename TClass, typename P> void defProperty(std::string property, P TClass::*pm) {
         auto fget = detail::to_cpp_function<1>([=](TClass *self) -> P { return self->*pm; });
         auto fset = detail::to_cpp_function<1>([=](TClass *self, P value) { self->*pm = value; });
